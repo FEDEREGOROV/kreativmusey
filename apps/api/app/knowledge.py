@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .models import ApiCall, AppSetting, KnowledgeChunk, KnowledgeVersion
+from .hides import apply_hidden_overrides
 from .pricing import price_api_call
 
 
@@ -137,6 +138,7 @@ def replace_general_knowledge(db: Session, source_text: str) -> int:
             approval_status="approved",
             display_order=display_order,
         ))
+    apply_hidden_overrides(db, version.id)
     return len(entries)
 
 
@@ -161,6 +163,7 @@ def replace_qa_knowledge(db: Session, source_text: str) -> int:
             approval_status="approved",
             display_order=display_order,
         ))
+    apply_hidden_overrides(db, version.id)
     return len(entries)
 
 
@@ -248,6 +251,7 @@ def import_default_knowledge(db: Session) -> KnowledgeVersion:
             approval_status="approved",
             display_order=display_order,
         ))
+    apply_hidden_overrides(db, version.id)
     db.commit()
     db.refresh(version)
     return version
@@ -262,6 +266,7 @@ def publish_version(db: Session, version_id: str) -> KnowledgeVersion:
     chunks = db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.version_id == version.id)).all()
     for chunk in chunks:
         chunk.approval_status = "legacy" if not settings.active_contest_season else "approved"
+    apply_hidden_overrides(db, version.id)
     db.commit()
     db.refresh(version)
     return version

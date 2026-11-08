@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Слияние источников — админ-панель</title>
+<style>
+  :root { --bg:#f6f5f2; --panel:#fff; --line:#dcd8d0; --ink:#1d1c1a; --muted:#6d6a63;
+          --high:#b3261e; --med:#9a6b00; --low:#4a6572; --ok:#1f6f43; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:16px; align-items:center; padding:14px 22px; background:var(--panel);
+           border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; font-weight:650; }
+  header .spacer { flex:1; }
+  .muted { color:var(--muted); font-size:13px; }
+  main { padding:20px 22px 60px; max-width:1180px; margin:0 auto; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  button { font:inherit; padding:7px 13px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button:hover { background:#f1efe9; }
+  button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  button.danger { color:var(--high); border-color:#e6c9c6; }
+  input, select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); background:#faf9f6; }
+  .b-high { color:var(--high); border-color:#e6c9c6; background:#fdf3f2; }
+  .b-med  { color:var(--med); border-color:#ecdcb6; background:#fdf9ef; }
+  .b-low  { color:var(--low); border-color:#cfdde2; background:#f3f8fa; }
+  .b-ok   { color:var(--ok); border-color:#c3ddcf; background:#f2f9f5; }
+  details.evidence { margin:6px 0 0; font-size:13px; }
+  details.evidence summary { cursor:pointer; color:var(--muted); }
+  details.evidence ul { margin:6px 0 0 18px; padding:0; }
+  .warn { background:#fdf3f2; border:1px solid #e6c9c6; color:var(--high); border-radius:8px; padding:8px 10px; font-size:13px; margin-top:8px; }
+  .alert { border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; background:#fff; }
+  .alert h3 { font-size:15px; margin:0 0 6px; font-weight:600; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:10px 0; }
+  .cell { background:#faf9f6; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:13px; }
+  .cell b { display:block; font-size:11px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:4px; }
+  mark { background:#ffe9a8; padding:0 2px; border-radius:3px; }
+  .actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; }
+  .login { max-width:360px; margin:80px auto; }
+  .hidden { display:none; }
+  .counts { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; min-height:52px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Слияние источников</h1>
+  <span class="muted" id="who"></span>
+  <span class="spacer"></span>
+  <a class="muted" href="/">← на сайт</a>
+</header>
+
+<main>
+  <section class="panel login" id="loginPanel">
+    <h3 style="margin-top:0">Вход администратора</h3>
+    <div class="row" style="margin-bottom:8px"><input id="user" placeholder="логин" value="admin" autocomplete="username"></div>
+    <div class="row" style="margin-bottom:10px"><input id="pass" type="password" placeholder="пароль" autocomplete="current-password"></div>
+    <button class="primary" id="loginBtn">Войти</button>
+    <p class="muted" id="loginMsg"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <section class="panel">
+      <div class="row">
+        <select id="fStatus">
+          <option value="pending">Ожидают проверки</option>
+          <option value="all">Все</option>
+          <option value="applied">Применённые</option>
+          <option value="kept">Оставлена база</option>
+          <option value="dismissed">Отклонённые</option>
+        </select>
+        <select id="fKind">
+          <option value="">Все типы</option>
+          <option value="conflict">Конфликт значений</option>
+          <option value="duplicate">Дубль</option>
+          <option value="supplement">Дополнение (нет в базе)</option>
+          <option value="unconfirmed">База утверждает, PDF молчит</option>
+          <option value="internal">База противоречит себе</option>
+        </select>
+        <button id="reloadBtn">Обновить</button>
+        <button class="primary" id="scanBtn">Пересканировать</button>
+        <button id="deepBtn">Глубокий анализ</button>
+        <span class="muted" id="scanMsg"></span>
+      </div>
+      <div class="counts" id="counts"></div>
+      <p class="muted" style="margin:0 0 6px">
+        <b>Область слияния:</b> источник (слой general) ↔ документ (PDF). Слой «вопрос → ответ» (qa)
+        в слиянии не участвует и этой страницей не изменяется — его правят в редакторе qa.
+      </p>
+      <p class="muted" style="margin-bottom:0">
+        Политика: <b>конфликт</b> → берём формулировку из PDF (старый чанк скрывается);
+        <b>дополнение</b> → документ остаётся в индексе;
+        <b>дубль</b> → скрыть старый чанк; <b>база утверждает, PDF молчит</b> → оставить базу и проверить вручную.
+      </p>
+    </section>
+
+    <section id="list"></section>
+  </section>
+</main>
+
+<script>
+const el = (id) => document.getElementById(id);
+let csrf = "";
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, Object.assign({ credentials: "same-origin" }, opts));
+  if (!res.ok) throw new Error((await res.text()).slice(0, 300) || res.statusText);
+  return res.status === 204 ? null : res.json();
+}
+
+function esc(s) { return (s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function highlight(text, value) {
+  const t = esc(text || "");
+  if (!value) return t;
+  const parts = String(value).split(",").map(v => v.trim()).filter(Boolean);
+  let out = t;
+  for (const p of parts) {
+    if (p.length < 3) continue;
+    out = out.split(esc(p)).join("<mark>" + esc(p) + "</mark>");
+  }
+  return out;
+}
+
+const KIND = { conflict: "конфликт", duplicate: "дубль", supplement: "дополнение", unconfirmed: "PDF молчит", internal: "база vs база" };
+const SEV = { high: "b-high", medium: "b-med", low: "b-low" };
+
+async function login() {
+  const body = JSON.stringify({ username: el("user").value.trim(), password: el("pass").value });
+  try {
+    await api("/api/v1/admin/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const me = await api("/api/v1/admin/auth/me");
+    csrf = me.csrf_token;
+    el("who").textContent = "вошли как " + me.username + (me.demo ? " · demo" : "");
+    el("loginPanel").classList.add("hidden");
+    el("app").classList.remove("hidden");
+    await load();
+  } catch (e) {
+    el("loginMsg").textContent = "Не удалось войти: " + e.message;
+  }
+}
+
+async function load() {
+  const q = new URLSearchParams({ status: el("fStatus").value, kind: el("fKind").value });
+  const data = await api("/api/v1/admin/merge/alerts?" + q.toString());
+  el("counts").innerHTML = Object.entries(data.counts).map(([k, n]) =>
+    `<span class="badge">${esc(k)}: ${n}</span>`).join("") || '<span class="muted">оповещений нет</span>';
+  if (!data.items.length) {
+    el("list").innerHTML = '<section class="panel"><p class="muted" style="margin:0">Ничего нет. Нажмите «Пересканировать».</p></section>';
+    return;
+  }
+  el("list").innerHTML = data.items.map(a => `
+    <article class="alert">
+      <div class="row">
+        <span class="badge ${SEV[a.severity] || ""}">${esc(KIND[a.kind] || a.kind)}</span>
+        <span class="badge">${esc(a.status)}</span>
+        <span class="badge">покрытие ${(a.coverage * 100).toFixed(1)}%</span>
+        ${a.field !== "text" ? `<span class="badge">${esc(a.field)}</span>` : ""}
+        <span class="muted">предложено: ${esc(a.proposed_action)}</span>
+        ${a.verdict ? `<span class="badge ${a.verdict === "new" ? "b-ok" : a.verdict === "partial" ? "b-med" : "b-high"}">глубокий анализ: ${esc(a.verdict)}</span>` : ""}
+      </div>
+      <h3>${esc(a.title)}</h3>
+      ${a.base_title ? `<p class="muted" style="margin:0 0 4px">источник: <b>${esc(a.base_title)}</b>${a.base_topic ? " · " + esc(a.base_topic) : ""}</p>` : `<p class="muted" style="margin:0 0 4px">в источнике нет соответствующего чанка</p>`}
+      ${a.base_value || a.pdf_value ? `<p class="muted" style="margin:2px 0 8px">база: <code>${esc(a.base_value) || "—"}</code> · PDF: <code>${esc(a.pdf_value) || "—"}</code></p>` : ""}
+      <div class="grid">
+        <div class="cell"><b>${a.kind === "internal" ? "База — чанк A" : "База знаний"}</b>${highlight(a.base_excerpt, a.base_value)}</div>
+        <div class="cell"><b>${a.kind === "internal" ? "База — чанк B" : "Документ (PDF)"}</b>${highlight(a.pdf_excerpt, a.pdf_value)}</div>
+      </div>
+      ${a.deep_check ? `<details class="evidence"><summary>почему такой вердикт</summary><ul>
+        <li>ближайший источник: <b>${esc((a.deep_check.best_match || {}).title || "—")}</b> · term=${((a.deep_check.best_match || {}).term_coverage ?? 0).toFixed(2)} · cos=${((a.deep_check.best_match || {}).cosine ?? 0).toFixed(2)} · shingle=${((a.deep_check.best_match || {}).shingle_coverage ?? 0).toFixed(2)}</li>
+        ${(a.deep_check.new_terms || []).length ? `<li>нет в источнике: ${esc(a.deep_check.new_terms.slice(0, 10).join(", "))}</li>` : ""}
+        ${(a.deep_check.conflicts || []).map(c => `<li><b>конфликт ${esc(c.field)}</b>: источник ${esc(c.source)} → документ ${esc(c.document)} (${esc(c.source_chunk)})</li>`).join("")}
+        ${(a.deep_check.retrieval_probe?.top || []).length ? `<li>поиск по текущему индексу: ${a.deep_check.retrieval_probe.top.map(t => esc(t.title) + " (" + t.score + ")").join("; ")}</li>` : ""}
+      </ul></details>` : ""}
+      ${a.verdict === "covered" || a.verdict === "conflict" ? `<div class="warn">Глубокий анализ против слияния (${esc(a.verdict)}). Применить можно только с комментарием редактора.</div>` : ""}
+      ${a.status === "pending" ? `
+      <div class="actions">
+        <textarea data-note="${a.id}" placeholder="комментарий редактора (необязательно)"></textarea>
+        <button class="primary" data-act="apply" data-id="${a.id}">Применить предложенное</button>
+        <button data-act="keep_base" data-id="${a.id}">Оставить базу</button>
+        <button class="danger" data-act="dismiss" data-id="${a.id}">Отклонить</button>
+      </div>` : `<p class="muted" style="margin:6px 0 0">решение: ${esc(a.status)}${a.resolution_note ? " · " + esc(a.resolution_note) : ""}${a.resolved_at ? " · " + esc(a.resolved_at) : ""}</p>`}
+    </article>`).join("");
+}
+
+async function resolve(id, action) {
+  const noteEl = document.querySelector(`textarea[data-note="${id}"]`);
+  const body = JSON.stringify({ action, note: noteEl ? noteEl.value : "" });
+  try {
+    await api(`/api/v1/admin/merge/alerts/${id}/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-csrf-token": csrf },
+      body,
+    });
+    await load();
+  } catch (e) { alert("Ошибка: " + e.message); }
+}
+
+async function scan() {
+  el("scanMsg").textContent = "сканирую…";
+  try {
+    const r = await api("/api/v1/admin/merge/scan", { method: "POST", headers: { "x-csrf-token": csrf } });
+    el("scanMsg").textContent = `новых: ${r.created}, уже было: ${r.skipped}, чанков: ${r.scanned}`;
+    await load();
+  } catch (e) { el("scanMsg").textContent = "ошибка: " + e.message; }
+}
+
+el("loginBtn").onclick = login;
+el("pass").onkeydown = (e) => { if (e.key === "Enter") login(); };
+el("reloadBtn").onclick = load;
+el("scanBtn").onclick = scan;
+el("deepBtn").onclick = async () => {
+  el("scanMsg").textContent = "глубокий анализ…";
+  try {
+    const r = await api("/api/v1/admin/merge/deep-check", { method: "POST", headers: { "x-csrf-token": csrf } });
+    el("scanMsg").textContent = `проверено: ${r.checked} · ${Object.entries(r.verdicts).map(([k, v]) => k + " " + v).join(", ")}`;
+    await load();
+  } catch (e) { el("scanMsg").textContent = "ошибка: " + e.message; }
+};
+el("fStatus").onchange = load;
+el("fKind").onchange = load;
+el("list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (b) resolve(b.dataset.id, b.dataset.act);
+});
+
+// try an existing admin session
+(async () => {
+  try {
+    const me = await api("/api/v1/admin/auth/me");
+    csrf = me.csrf_token;
+    el("who").textContent = "вошли как " + me.username + (me.demo ? " · demo" : "");
+    el("loginPanel").classList.add("hidden");
+    el("app").classList.remove("hidden");
+    await load();
+  } catch (_) { /* stay on the login form */ }
+})();
+</script>
+</body>
+</html>

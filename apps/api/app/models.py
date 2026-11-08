@@ -185,3 +185,44 @@ class AuditEvent(Base):
     entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     safe_metadata_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MergeAlert(Base):
+    """A detected discrepancy between the ingested document and the base knowledge source."""
+
+    __tablename__ = "merge_alerts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)          # duplicate|conflict|supplement|unconfirmed
+    severity: Mapped[str] = mapped_column(String(16), default="medium")
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending|applied|kept|dismissed
+    proposed_action: Mapped[str] = mapped_column(String(24), default="keep_base")
+    doc_chunk_id: Mapped[str] = mapped_column(String(36), index=True)
+    base_chunk_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(500), default="")
+    doc_title: Mapped[str] = mapped_column(String(500), default="")
+    base_excerpt: Mapped[str] = mapped_column(Text, default="")
+    pdf_excerpt: Mapped[str] = mapped_column(Text, default="")
+    field: Mapped[str] = mapped_column(String(16), default="text")
+    base_value: Mapped[str] = mapped_column(String(400), default="")
+    pdf_value: Mapped[str] = mapped_column(String(400), default="")
+    coverage: Mapped[float] = mapped_column(Float, default=0.0)
+    verdict: Mapped[str] = mapped_column(String(24), default="")  # deep-check: new|partial|covered|conflict
+    deep_check_json: Mapped[str] = mapped_column(Text, default="")
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+class ChunkHide(Base):
+    """Content-level hide: the text stays hidden across re-chunking, re-import and re-publish."""
+
+    __tablename__ = "chunk_hides"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    content_sha: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    topic: Mapped[str] = mapped_column(String(24), default="general")
+    title: Mapped[str] = mapped_column(String(400), default="")
+    reason: Mapped[str] = mapped_column(String(400), default="")
+    alert_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

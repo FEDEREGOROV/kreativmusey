@@ -1,0 +1,27 @@
+{
+ "generated_at": "2026-11-08T11:19:47+00:00",
+ "pdf": {
+  "path": "/tmp/rykbh_rules.pdf",
+  "sha256": "268e4e1a1c0abf97c08c980a43c28fb772c63ed03f452117a025688020011ada",
+  "pages_total": 54,
+  "pages_used": "3-32"
+ },
+ "txt": {
+  "path": "/home/ubuntu/km_out/general_source_pdf.txt",
+  "sha256": "bfaddbd23a7cd2f7e9aee405b3b54a8934e55239eca631c23a4baa5def98cc22"
+ },
+ "sections": 38,
+ "blocks": 45,
+ "chars": {
+  "blocks_total": 68830,
+  "cleaned_source": 66164
+ },
+ "sizes": {
+  "min": 302,
+  "p50": 1676,
+  "p90": 2389,
+  "max": 2632,
+  "over_cap": 0
+ },
+ "generator": "km_pdf_convert.py v1 (stand, pymupdf)"
+}

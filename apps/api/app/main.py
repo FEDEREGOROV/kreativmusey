@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import secrets
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .config import get_settings
@@ -35,10 +36,14 @@ from .models import (
     FAQ,
     KnowledgeChunk,
     KnowledgeVersion,
+    MergeAlert,
     Message,
     VisitorSession,
     utcnow,
 )
+from .deep_check import deep_check_all
+from .hides import remember_hide
+from .merge_scan import scan as merge_scan
 from .pricing import resolved_call_cost
 from .security import (
     authenticate_admin,
@@ -55,6 +60,14 @@ from .security import (
 settings = get_settings()
 VISITOR_COOKIE = "cm_visitor"
 ADMIN_COOKIE = "cm_admin"
+
+MERGE_UI_PATH = Path(__file__).with_name("merge_ui.html")
+
+
+class MergeResolveBody(BaseModel):
+    action: Literal["apply", "keep_base", "dismiss"]
+    note: str | None = Field(default=None, max_length=2000)
+
 
 
 def get_db():
@@ -988,3 +1001,122 @@ def admin_system(request: Request, db: Session = Depends(get_db)):
         "knowledge_chunks": chunks,
         "active_season": settings.active_contest_season or None,
     }
+
+
+# ---- merge alerts (merge_scan + admin API + page) ----
+@app.post("/api/v1/admin/merge/scan")
+def merge_scan_endpoint(request: Request, db: Session = Depends(get_db)):
+    _, admin = require_admin(request, db, csrf=True)
+    result = merge_scan(db)
+    db.add(AuditEvent(admin_id=admin.id, action="merge.scan", entity_type="merge", entity_id=None,
+                      safe_metadata_json=json.dumps(result, ensure_ascii=False)[:900]))
+    db.commit()
+    return result
+
+
+@app.post("/api/v1/admin/merge/deep-check")
+def merge_deep_check(request: Request, db: Session = Depends(get_db)):
+    _, admin = require_admin(request, db, csrf=True)
+    result = deep_check_all(db)
+    db.add(AuditEvent(admin_id=admin.id, action="merge.deep_check", entity_type="merge", entity_id=None,
+                      safe_metadata_json=json.dumps(result, ensure_ascii=False)[:900]))
+    db.commit()
+    return result
+
+
+@app.get("/api/v1/admin/merge/alerts")
+def merge_alerts_list(
+    request: Request,
+    status: str = "pending",
+    kind: str = "",
+    limit: int = 200,
+    db: Session = Depends(get_db),
+):
+    require_admin(request, db)
+    kind_rank = case(
+        {"internal": 0, "conflict": 0, "duplicate": 1, "unconfirmed": 2, "supplement": 3},
+        value=MergeAlert.kind, else_=4,
+    )
+    statement = select(MergeAlert).order_by(
+        kind_rank, MergeAlert.coverage.desc(), MergeAlert.created_at.desc()
+    ).limit(max(1, min(limit, 500)))
+    if status and status != "all":
+        statement = statement.where(MergeAlert.status == status)
+    if kind:
+        statement = statement.where(MergeAlert.kind == kind)
+    items = db.scalars(statement).all()
+    base_ids = {a.base_chunk_id for a in items if a.base_chunk_id}
+    base_chunks = {
+        c.id: c for c in db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.id.in_(base_ids))).all()
+    } if base_ids else {}
+    counts: dict[str, int] = {}
+    for a in db.scalars(select(MergeAlert)).all():
+        counts[a.kind + "/" + a.status] = counts.get(a.kind + "/" + a.status, 0) + 1
+    return {
+        "items": [
+            {
+                "id": a.id, "kind": a.kind, "severity": a.severity, "status": a.status,
+                "proposed_action": a.proposed_action, "title": a.title, "field": a.field,
+                "base_title": base_chunks[a.base_chunk_id].title if a.base_chunk_id in base_chunks else "",
+                "base_topic": base_chunks[a.base_chunk_id].topic if a.base_chunk_id in base_chunks else "",
+                "verdict": a.verdict or "",
+                "deep_check": json.loads(a.deep_check_json) if a.deep_check_json else None,
+                "base_value": a.base_value, "pdf_value": a.pdf_value, "coverage": a.coverage,
+                "base_excerpt": a.base_excerpt, "pdf_excerpt": a.pdf_excerpt,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+                "resolved_at": a.resolved_at.isoformat() if a.resolved_at else None,
+                "resolution_note": a.resolution_note,
+            }
+            for a in items
+        ],
+        "counts": counts,
+        "filter": {"status": status, "kind": kind},
+    }
+
+
+@app.post("/api/v1/admin/merge/alerts/{alert_id}/resolve")
+def merge_alert_resolve(alert_id: str, body: MergeResolveBody, request: Request, db: Session = Depends(get_db)):
+    _, admin = require_admin(request, db, csrf=True)
+    alert = db.get(MergeAlert, alert_id)
+    if not alert:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "Оповещение не найдено"})
+    if alert.status != "pending":
+        raise HTTPException(409, {"code": "CONFLICT", "message": "Оповещение уже обработано"})
+
+    if body.action == "apply" and alert.kind == "supplement" and alert.verdict in {"covered", "conflict"} \
+            and not (body.note or "").strip():
+        raise HTTPException(409, {
+            "code": "CONFLICT",
+            "message": "Глубокий анализ не подтверждает слияние (%s). Нужен комментарий редактора." % alert.verdict,
+        })
+
+    changed_chunk = None
+    if body.action == "apply":
+        action = alert.proposed_action
+        if action in {"hide_base", "take_pdf"} and alert.base_chunk_id:
+            chunk = db.get(KnowledgeChunk, alert.base_chunk_id)
+            if chunk:
+                remember_hide(db, chunk, reason=body.note or ("merge:%s" % alert.kind), alert_id=alert.id)
+                changed_chunk = chunk.id
+        alert.status = "applied"
+    elif body.action == "keep_base":
+        alert.status = "kept"
+    elif body.action == "dismiss":
+        alert.status = "dismissed"
+    else:
+        raise HTTPException(422, {"code": "VALIDATION_ERROR", "message": "Неизвестное действие"})
+
+    alert.resolution_note = (body.note or "").strip() or None
+    alert.resolved_at = utcnow()
+    db.add(AuditEvent(admin_id=admin.id, action="merge." + alert.status, entity_type="merge_alert",
+                      entity_id=alert.id,
+                      safe_metadata_json=json.dumps({"kind": alert.kind, "action": body.action,
+                                                     "hidden_chunk": changed_chunk}, ensure_ascii=False)))
+    db.commit()
+    return {"id": alert.id, "status": alert.status, "hidden_chunk": changed_chunk,
+            "note": alert.resolution_note}
+
+
+@app.get("/admin/merge", response_class=HTMLResponse)
+def merge_admin_page():
+    return HTMLResponse(MERGE_UI_PATH.read_text(encoding="utf-8"))
