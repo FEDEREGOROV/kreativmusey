@@ -350,6 +350,7 @@ def public_config():
 
 @app.get("/api/v1/session")
 def session_endpoint(request: Request, response: Response, embed: bool = False, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
     supplied_token = next(
         (token for token in (request.headers.get("x-visitor-token"), request.cookies.get(VISITOR_COOKIE))
          if resolve_visitor(db, token)),

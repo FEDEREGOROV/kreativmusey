@@ -38,6 +38,7 @@ def test_chat_works_without_cookies(client: TestClient, embed: bool):
     session_path = "/api/v1/session?embed=1" if embed else "/api/v1/session"
     session = client.get(session_path)
     assert session.status_code == 200
+    assert session.headers["Cache-Control"] == "no-store"
     token = session.json()["visitor_token"]
     conversation_id = session.json()["conversation_id"]
     client.cookies.clear()
