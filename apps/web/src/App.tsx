@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Admin } from './Admin'
-import { ApiError, api, csrfHeaders } from './api'
+import { ApiError, api, csrfHeaders, setVisitorToken } from './api'
 import type { ChatMessage, FAQItem, PublicConfig } from './api'
 import { RichText } from './RichText'
 import './App.css'
@@ -118,10 +118,11 @@ function PublicApp({ onAdmin, adminUsername }: { onAdmin: (username: string) => 
       try {
         const [publicConfig, session, faqData] = await Promise.all([
           api<PublicConfig>('/api/v1/public/config'),
-          api<{ conversation_id: string }>(embedded ? '/api/v1/session?embed=1' : '/api/v1/session'),
+          api<{ conversation_id: string; visitor_token: string }>(embedded ? '/api/v1/session?embed=1' : '/api/v1/session'),
           api<{ items: FAQItem[] }>('/api/v1/faqs'),
         ])
         setConfig(publicConfig)
+        setVisitorToken(session.visitor_token)
         setConversationId(session.conversation_id)
         setFaqs(faqData.items.filter((item) => item.featured).slice(0, 3))
         await loadMessages(session.conversation_id)

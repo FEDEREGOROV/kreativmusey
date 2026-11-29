@@ -63,6 +63,14 @@ export type ConversationSummary = {
 
 type ApiErrorBody = { error?: { message?: string; code?: string } }
 
+let visitorToken = ''
+try { visitorToken = sessionStorage.getItem('cm_visitor_token') ?? '' } catch { /* storage can be blocked in an iframe */ }
+
+export function setVisitorToken(token: string) {
+  visitorToken = token
+  try { sessionStorage.setItem('cm_visitor_token', token) } catch { /* keep token in memory */ }
+}
+
 export class ApiError extends Error {
   status: number
   code: string
@@ -75,11 +83,13 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const visitorEndpoint = /^\/api\/v1\/(session|conversations(?:\/|$)|chat-requests(?:\/|$)|messages(?:\/|$))/.test(path)
   const response = await fetch(path, {
     credentials: 'same-origin',
     ...options,
     headers: {
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(visitorEndpoint && visitorToken ? { 'X-Visitor-Token': visitorToken } : {}),
       ...options.headers,
     },
   })

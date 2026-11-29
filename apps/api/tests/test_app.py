@@ -33,6 +33,36 @@ def test_embedded_session_uses_cross_site_cookie(client: TestClient):
     assert "samesite=none" in response.headers["set-cookie"].casefold()
 
 
+@pytest.mark.parametrize("embed", [False, True])
+def test_chat_works_without_cookies(client: TestClient, embed: bool):
+    session_path = "/api/v1/session?embed=1" if embed else "/api/v1/session"
+    session = client.get(session_path)
+    assert session.status_code == 200
+    token = session.json()["visitor_token"]
+    conversation_id = session.json()["conversation_id"]
+    client.cookies.clear()
+    headers = {"X-Visitor-Token": token}
+
+    resumed = client.get(session_path, headers=headers)
+    assert resumed.status_code == 200
+    assert resumed.json()["conversation_id"] == conversation_id
+    assert resumed.json()["visitor_token"] == token
+
+    history = client.get(f"/api/v1/conversations/{conversation_id}/messages", headers=headers)
+    assert history.status_code == 200
+
+    client_message_id = str(uuid.uuid4())
+    accepted = client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        headers={**headers, "Idempotency-Key": client_message_id},
+        json={"text": "Кто может участвовать?", "client_message_id": client_message_id},
+    )
+    assert accepted.status_code == 202
+    status = client.get(f"/api/v1/chat-requests/{accepted.json()['request_id']}", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["status"] == "completed"
+
+
 def test_openai_token_pricing():
     assert calculate_token_cost("gpt-6-luna", 1_000_000, 1_000_000, 100_000) == pytest.approx(0.591)
     assert calculate_token_cost("text-embedding-3-small", 1_000_000) == pytest.approx(0.02)

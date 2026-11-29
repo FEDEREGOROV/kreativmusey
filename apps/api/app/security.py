@@ -24,16 +24,21 @@ def new_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def get_or_create_visitor(db: Session, raw_token: str | None) -> tuple[VisitorSession, str | None]:
-    if raw_token:
-        visitor = db.scalar(
-            select(VisitorSession).where(
-                VisitorSession.token_hash == token_digest(raw_token),
-                VisitorSession.expires_at > utcnow(),
-            )
+def resolve_visitor(db: Session, raw_token: str | None) -> VisitorSession | None:
+    if not raw_token:
+        return None
+    return db.scalar(
+        select(VisitorSession).where(
+            VisitorSession.token_hash == token_digest(raw_token),
+            VisitorSession.expires_at > utcnow(),
         )
-        if visitor:
-            return visitor, None
+    )
+
+
+def get_or_create_visitor(db: Session, raw_token: str | None) -> tuple[VisitorSession, str | None]:
+    visitor = resolve_visitor(db, raw_token)
+    if visitor:
+        return visitor, None
 
     created_token = new_token()
     visitor = VisitorSession(

@@ -49,6 +49,7 @@ from .security import (
     authenticate_admin,
     create_admin_session,
     get_or_create_visitor,
+    resolve_visitor,
     resolve_admin_session,
     seed_admin,
     new_token,
@@ -248,13 +249,11 @@ def owned_conversation(db: Session, visitor: VisitorSession, conversation_id: st
 
 
 def require_visitor(request: Request, db: Session) -> VisitorSession:
-    raw_token = request.cookies.get(VISITOR_COOKIE)
-    if not raw_token:
-        raise HTTPException(401, {"code": "UNAUTHENTICATED", "message": "Сначала создайте сессию"})
-    visitor, created = get_or_create_visitor(db, raw_token)
-    if created:
-        raise HTTPException(401, {"code": "UNAUTHENTICATED", "message": "Сессия истекла"})
-    return visitor
+    for raw_token in (request.headers.get("x-visitor-token"), request.cookies.get(VISITOR_COOKIE)):
+        visitor = resolve_visitor(db, raw_token)
+        if visitor:
+            return visitor
+    raise HTTPException(401, {"code": "UNAUTHENTICATED", "message": "Сессия истекла или недоступна"})
 
 
 def require_admin(request: Request, db: Session, csrf: bool = False) -> tuple[AdminSession, Admin]:
@@ -351,7 +350,12 @@ def public_config():
 
 @app.get("/api/v1/session")
 def session_endpoint(request: Request, response: Response, embed: bool = False, db: Session = Depends(get_db)):
-    visitor, created_token = get_or_create_visitor(db, request.cookies.get(VISITOR_COOKIE))
+    supplied_token = next(
+        (token for token in (request.headers.get("x-visitor-token"), request.cookies.get(VISITOR_COOKIE))
+         if resolve_visitor(db, token)),
+        None,
+    )
+    visitor, created_token = get_or_create_visitor(db, supplied_token)
     if created_token:
         response.set_cookie(
             VISITOR_COOKIE,
@@ -375,7 +379,7 @@ def session_endpoint(request: Request, response: Response, embed: bool = False, 
         db.add(conversation)
         db.commit()
         db.refresh(conversation)
-    return {"session_id": visitor.id, "conversation_id": conversation.id}
+    return {"session_id": visitor.id, "conversation_id": conversation.id, "visitor_token": created_token or supplied_token}
 
 
 @app.get("/api/v1/faqs")
