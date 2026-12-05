@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -59,6 +60,7 @@ from .security import (
 
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 VISITOR_COOKIE = "cm_visitor"
 ADMIN_COOKIE = "cm_admin"
 
@@ -313,6 +315,7 @@ def process_chat_request(request_id: str) -> None:
                 conversation.last_message_at = utcnow()
             db.commit()
         except Exception:
+            logger.exception("Chat request processing failed for request %s", request_id)
             chat_request.state = "failed"
             chat_request.error_code = "PROVIDER_OR_PROCESSING_ERROR"
             chat_request.completed_at = utcnow()

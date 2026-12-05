@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
-from openai import OpenAI
+from openai import APIError, OpenAI
 from pydantic import BaseModel
 from pathlib import Path
 
@@ -562,6 +562,24 @@ def _record_local_answer(db: Session, request_id: str, purpose: str) -> None:
     ))
 
 
+def _local_answer(
+    db: Session,
+    request_id: str,
+    question: str,
+    qa_hits: list[SearchHit],
+    general_hits: list[SearchHit],
+    version_id: str,
+    purpose: str,
+) -> tuple[ModelAnswer, list[KnowledgeChunk], str]:
+    result = _demo_answer(db, question, qa_hits, general_hits)
+    selected = [
+        hit.chunk for hit in qa_hits + general_hits if hit.chunk.id in result.source_ids
+    ]
+    _record_local_answer(db, request_id, purpose)
+    db.commit()
+    return result, selected, version_id
+
+
 def answer_question(
     db: Session,
     request_id: str,
@@ -582,12 +600,7 @@ def answer_question(
     general_hits = _hybrid_search(db, request_id, retrieval_question, limit=6, topic="general")
     use_qa = _qa_match_confident(question, qa_hits)
     if settings.demo_mode or not settings.openai_api_key:
-        result = _demo_answer(db, question, qa_hits, general_hits)
-        all_hits = qa_hits + general_hits
-        selected = [hit.chunk for hit in all_hits if hit.chunk.id in result.source_ids]
-        _record_local_answer(db, request_id, "chat-demo-retrieval")
-        db.commit()
-        return result, selected, version_id
+        return _local_answer(db, request_id, question, qa_hits, general_hits, version_id, "chat-demo-retrieval")
 
     context, hits = _context_from_hits(qa_hits, general_hits)
     if not hits:
@@ -610,22 +623,26 @@ def answer_question(
     )
     started = time.perf_counter()
     client = OpenAI(api_key=settings.openai_api_key)
-    response = client.responses.parse(
-        model=settings.openai_model,
-        reasoning={"effort": settings.openai_reasoning_effort},
-        max_output_tokens=settings.openai_max_output_tokens,
-        input=[
-            {"role": "system", "content": prompt},
-            {
-                "role": "user",
-                "content": (
-                    f"ИСТОРИЯ ДИАЛОГА:\n{_history_text(history)}\n\n"
-                    f"ТЕКУЩИЙ ВОПРОС:\n{question}\n\nМАТЕРИАЛЫ:\n{context}"
-                ),
-            },
-        ],
-        text_format=ModelAnswer,
-    )
+    try:
+        response = client.responses.parse(
+            model=settings.openai_model,
+            reasoning={"effort": settings.openai_reasoning_effort},
+            max_output_tokens=settings.openai_max_output_tokens,
+            input=[
+                {"role": "system", "content": prompt},
+                {
+                    "role": "user",
+                    "content": (
+                        f"ИСТОРИЯ ДИАЛОГА:\n{_history_text(history)}\n\n"
+                        f"ТЕКУЩИЙ ВОПРОС:\n{question}\n\nМАТЕРИАЛЫ:\n{context}"
+                    ),
+                },
+            ],
+            text_format=ModelAnswer,
+        )
+    except APIError as exc:
+        logger.warning("OpenAI answer unavailable; using local knowledge: %s", exc)
+        return _local_answer(db, request_id, question, qa_hits, general_hits, version_id, "chat-provider-fallback")
     parsed = response.output_parsed
     if parsed.status in {"no_answer", "off_topic"}:
         parsed.answer = get_escalation_text(db)

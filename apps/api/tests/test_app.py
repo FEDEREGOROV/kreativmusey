@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from openai import APIError
 
+from app import knowledge
 from app.main import app
 from app.pricing import calculate_token_cost
 
@@ -119,6 +123,37 @@ def test_chat_answers_known_and_help_questions(
     assert assistant["result_status"] == "answered"
     assert expected_fragment in assistant["text"].casefold()
     assert bool(assistant["sources"]) is expects_sources
+
+
+def test_chat_uses_local_knowledge_when_openai_has_no_credit(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    def unavailable(*_args, **_kwargs):
+        raise APIError(
+            "credit balance exhausted",
+            httpx.Request("POST", "https://api.openai.com/v1/responses"),
+            body={"error": {"code": "credit_balance_exhausted"}},
+        )
+
+    provider = SimpleNamespace(
+        embeddings=SimpleNamespace(create=unavailable),
+        responses=SimpleNamespace(parse=unavailable),
+    )
+    monkeypatch.setattr(knowledge.settings, "demo_mode", False)
+    monkeypatch.setattr(knowledge.settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(knowledge, "OpenAI", lambda **_kwargs: provider)
+
+    conversation_id = client.get("/api/v1/session").json()["conversation_id"]
+    client_message_id = str(uuid.uuid4())
+    accepted = client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        headers={"Idempotency-Key": client_message_id},
+        json={"text": "Кто может участвовать?", "client_message_id": client_message_id},
+    )
+    assert accepted.status_code == 202
+    result = client.get(f"/api/v1/chat-requests/{accepted.json()['request_id']}")
+    assert result.status_code == 200
+    assert result.json()["status"] == "completed"
+    assert result.json()["assistant_message"]["result_status"] == "answered"
+    assert result.json()["assistant_message"]["sources"]
 
 
 def test_admin_login_usage_and_faqs(client: TestClient):
